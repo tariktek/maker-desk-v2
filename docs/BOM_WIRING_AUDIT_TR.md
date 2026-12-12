@@ -2,7 +2,27 @@
 
 12 Aralık 2026 · `maker-desk-v2` · `e140a92`
 
-## Kullanıcı hangi sonuca güvenebilir?
+[Üç sayfalık PDF raporunu aç](Wirewise-V2-Inceleme-TR.pdf)
+
+## Düzeltmeler sonrası ölçüm
+
+Aynı 100 tasarımı, yeni model çağrısı yapmadan tekrar puanladım. Yeni kontroller daha önce geçen 11 kaydı reddetti. 10 kayıtta önemli bir düzeltme talebi açıktı. Kalan kayıtta (`h01_farm_weather_lora`) inceleyici, parça listesinde yer almayan bir kimliği dayanak göstermişti.
+
+| Kayıt dizini | Proje | Doğrulamada hata yok | Açık önemli bulguyla hatasız | Senaryo testini geçen | Önemli bulguyla geçen |
+|---|---:|---:|---:|---:|---:|
+| hobby_responses_after | 50 | 41 | 0 | 41 | 0 |
+| hobby2_responses | 50 | 34 | 0 | 33 | 0 |
+| Toplam | 100 | 75 | 0 | 74 | 0 |
+
+Yeni sonuçlar kontrol kurallarının etkisini gösterir. Tasarım kalitesindeki değişimi ölçmek için yeni üretimler ve bağımsız değerlendirme gerekir.
+
+- Kablolama inceleyicisi önemli bir sorunu `fix_in=bom` ile işaretlerse parça seçimine bir kez dönülebilir. Kullanıcı düzenlemeleri korunur. Onay açıksa güncel liste tekrar sunulur.
+- Açık önemli inceleme talepleri ve geçersiz parça referansları doğrulama hatası üretir. Rapor tamamlanmamış projeyi taslak olarak gösterir.
+- Boş kartsız devreler ve bağlantı tablosuyla uyuşmayan yazılım pinleri kontrol edilir. Uçuş denetleyicilerindeki SERIAL yapılandırma ifadeleri fiziksel pin kapsamının dışındadır.
+- Kullanıcı yanıtları kablolama ve incelemeye iletilir. Açık bağlantı, güç ve süre seçimleri proje tanımına işlenir. Form önceliklidir. Süre kontrolü tipik akım üzerinden kaba bir tahmindir.
+- [Regresyon testleri](../tests/test_plan_integrity.py) çevrimdışı çalışır.
+
+## İlk inceleme · e140a92
 
 673 mevcut test geçti. Kayıtlı iki hobi setindeki 100 yanıtı, repodaki öğrenilmiş parçalar dahil güncel katalogla yeniden doğruladım. Tasarımlar ve inceleyici kararları eski kayıtlardan geliyor. Yeni model çağrısı veya fiziksel deneme yapılmadı.
 
@@ -14,14 +34,14 @@
 
 Önemli düzeltme ölçütü, uygulamanın kendi `Review.wants_changes` koşulu. İnceleyici `revise` demiş ve en az bir `major` sorun bildirmiş. Bu sayılar otomatik kontroller ile inceleme arasındaki uyuşmazlığı ölçer. Her inceleyici kararının isabeti ayrıca değerlendirilmeli.
 
-## Öncelikli bulgular
+## Değişiklik öncesindeki bulgular
 
 1. **Eksik parça kablolama sırasında fark edilince düzeltme yanlış aşamaya gidiyor.** [Posta kutusu](../evals/results/hobby2_responses/m23_mailbox_notifier.json) kaydında manyetik anahtar eksik parçalar arasında. Yazılım GPIO33 kullanıyor, bağlantı tablosunda bu pin yok. Kartın beslemesi de eksik. İnceleyici iki tur sonra hâlâ düzeltme istiyor. [Akış](../app/graph.py#L776) kablolamadan yalnızca kablolamaya geri dönebiliyor. Bu örneği senaryo testi yakalıyor ama iki doğrulayıcı da sıfır hata bildiriyor. [PDF](../frontend/src/pdf/paginate.ts#L63) bu durumda kontrol damgası basıyor. [Mama dağıtıcı](../evals/results/hobby2_responses/e34_mama_dagitici_tr.json) ise senaryo testini de geçiyor. İnceleyici parça listesindeki standart servo ile notlarda gereken sürekli dönüşlü servo arasındaki çelişkiyi belirtiyor.
 2. **Boş şema başarılı sayılabiliyor.** [Bağlantı kuralları](../app/wiring_validator.py#L1161) kart veya bağlantı varsa çalışıyor. Hızlı akışta sahte modelle pil, direnç ve LED içeren kartsız tasarıma boş bağlantı listesi verdim. İki doğrulayıcı da sıfır hata ve sıfır uyarı üretti. Sadece soru soran bir taslak ile bağlantı beklenen devre ayrılmalı.
 3. **Kullanıcı yanıtları kısıtlara tam yansımıyor.** [Arayüz](../frontend/src/state/useRunStore.ts#L115) cevapları ekliyor. [Kısıtlar](../app/models.py#L337) eski bağlantı ve güç alanlarından türetiliyor. İlk tanım Wi-Fi iken cevapla Bluetooth istendiğinde kısıt Wi-Fi kaldı. Parça seçici yanıtı gördü. [Kablolama](../app/graph.py#L342) ve [kablolama incelemesi](../app/graph.py#L552) için üretilen iletilerde yanıt yoktu. Yanıt, parça listesine taşınırsa dolaylı olarak görülebiliyor.
 4. **Parça, pin ve hedefler arasındaki ilişkiler denetlenmiyor.** ESP32 ve BME280 örneğinde sahte modelin yazılım haritasına eklediğim GPIO999 ve başka bir denemede mevcut olmayan parçayı kaynak gösteren `covered` kararı hatasız geçti. [Çalışma süresi](../app/validator.py#L330) de bilgi olarak hesaplanıyor, kullanıcının süre hedefiyle karşılaştırılmıyor. Yerel örnek PDF'de s. 14'te tek uçuş için 30 dakika istenmiş, s. 12'de 12–18 dakika tahmin edilmiş. S. 16'da batarya özelliği karşılanmış görünüyor. Parçanın varlığı ile performans hedefinin karşılanması ayrı izlenmeli.
 
-## Önerilen sıra
+## İlk incelemedeki öneriler
 
 - PDF, ekran ve [senaryo testi](../evals/run_evals.py#L51) için ortak karar üret. Çözülmemiş önemli bulguları ve eksik bağlantıları özetin başında göster. Kapsamı sınırlı bir kontrolün neyi doğruladığını yaz.
 - Eksik parça bulgusunu parça seçimine geri gönder. Kullanıcının onayladığı liste değişiyorsa farkı göster. Yenilenen bağlantı tablosundan yazılım pinlerini üret, harici sinyallerin gerçek bağlantılarını doğrula.
@@ -29,7 +49,7 @@
 
 ## Ölçümü tekrarlama
 
-Repo kökünde sanal ortamın Python yorumlayıcısıyla aşağıdaki kodu çalıştır. Kaydedilmiş yanıtlardaki eski doğrulama sonuçları yerine bugünkü kurallar uygulanır.
+Repo kökünde sanal ortamın Python yorumlayıcısıyla aşağıdaki kodu çalıştır. İlk incelemenin sayılarını almak için aynı kodu e140a92 üzerinde çalıştır. Kaydedilmiş yanıtlardaki eski doğrulama sonuçları yerine bugünkü kurallar uygulanır.
 
 ```python
 import json

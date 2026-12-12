@@ -485,7 +485,9 @@ class _Allocator:
                             self.map_pin(iid, "CS", cs)
             buses.append(Bus(type="spi", name="SPI0", mosi=pins["spi_mosi"], miso=pins["spi_miso"],
                              sck=pins["spi_sck"], members=[iid for iid, _ in spi]))
-            self.pin_map.update(SPI_MOSI=pins["spi_mosi"], SPI_MISO=pins["spi_miso"], SPI_SCK=pins["spi_sck"])
+            for signal, pin in pins.items():
+                if pin and any(p.type == signal for _, comp in spi for p in comp.pins):
+                    self.pin_map[signal.upper()] = pin
 
         # UART -----------------------------------------------------------------------------------
         ok = lambda p: not set(p.caps) & AVOID_CAPS and p.name not in self.po.forbidden_pins \

@@ -24,7 +24,7 @@ from typing import Any, Iterator
 from app.catalog import Catalog, get_catalog
 from app.models import (
     Bom, Constraints, Depth, Meta, PartLookup, ProductSpec, RecommendResponse, Research, Review, StepMeta, TopologyHit,
-    ValidationResult, WebSource, Wiring, spec_constraints,
+    ValidationIssue, ValidationResult, WebSource, Wiring, spec_constraints,
 )
 from app.settings import Settings, _env  # noqa: F401  (re-exported: pipeline.Settings is the public name)
 from app.validator import validate_bom
@@ -139,17 +139,27 @@ def build_response(bom: Bom, wiring: Wiring, steps: dict[str, StepMeta], constra
     constraints = spec_constraints(constraints, spec)  # the same constraints the graph's checks used
     has_board = any((comp := catalog.get(c.id)) and comp.category == "board" for c in bom.components)
     arch = spec.architecture if spec is not None else ("mcu" if has_board else "mcu_less")
+    validation = {
+        "bom": validate_bom(bom, catalog, constraints, arch),
+        "wiring": validate_wiring(bom, wiring, catalog, constraints),
+    }
+    reviews = dict(reviews or {})
+    if "bom" in reviews:
+        reviews["bom"] = reviews["bom"].check_coverage(bom)
+    for stage, review in reviews.items():
+        if stage in validation and review.wants_changes:
+            for issue in review.issues:
+                if issue.severity == "major":
+                    validation[stage].errors.append(ValidationIssue(
+                        level="error", code="REVIEW_UNRESOLVED", message=issue.message, instance_ids=issue.instance_ids))
     return RecommendResponse(
         layout_hub=layout_hub(bom, catalog),
         spec=spec,
         research=research,
-        reviews=reviews or {},
+        reviews=reviews,
         bom=bom,
         wiring=wiring,
-        validation={
-            "bom": validate_bom(bom, catalog, constraints, arch),
-            "wiring": validate_wiring(bom, wiring, catalog, constraints),
-        },
+        validation=validation,
         meta=Meta(steps=steps, total_latency_ms=elapsed_ms + _ms(started), est_cost_usd=_cost(steps)),
     )
 
@@ -250,7 +260,7 @@ def progress_event(node: str, update: dict) -> dict:
         ev.update(verdict=review.get("verdict"), skipped=review.get("skipped", ""),
                   major=sum(1 for i in review.get("issues", []) if i.get("severity") == "major"),
                   minor=sum(1 for i in review.get("issues", []) if i.get("severity") == "minor"),
-                  retry=bool(update.get(f"{step}_feedback")))
+                  retry=bool(update.get(f"{step}_feedback") or update.get("bom_reopened")))
     if node == "bom_checks":  # parts the catalog lacks: the part finder runs next
         ev["requests"] = len((update.get("bom") or {}).get("part_requests") or [])
     if node.endswith("_checks"):

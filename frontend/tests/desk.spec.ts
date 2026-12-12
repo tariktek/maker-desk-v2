@@ -130,10 +130,24 @@ test('25+ connections paginate, preserve rows, and never stamp an invalid plan',
   await expect(page.getByRole('dialog', { name: 'Proje çıktısı' })).toBeVisible();
   await expect.poll(() => page.locator('.a4').count()).toBeGreaterThan(1);
   await expect(page.locator('.stamp')).toHaveCount(0);
+  await expect(page.locator('.report-draft')).toContainText('Taslak');
   const contents = await page.locator('.sheet-pages').innerText();
   expect(contents).toContain('Bağlantı 40:'); expect(contents).toContain('TEST_ERROR');
   expect(contents).toContain("datasheet'lerini kontrol edin");
   expect(await page.locator('.report-body').evaluateAll(nodes => nodes.every(node => node.scrollHeight <= node.clientHeight + 1))).toBeTruthy();
+});
+
+test('a saved major review without validator errors shows a draft instead of a stamp', async ({ page }) => {
+  const result = JSON.parse(fs.readFileSync('public/demo-events.json', 'utf8')).find((event: { type: string }) => event.type === 'done').data;
+  result.validation = { bom: { errors: [], warnings: [], info: [] }, wiring: { errors: [], warnings: [], info: [] } };
+  result.reviews = { wiring: { verdict: 'revise', issues: [{ severity: 'major', message: 'Missing switch' }], summary: 'Missing switch' } };
+  await page.route(deskStream, route => route.fulfill({
+    contentType: 'text/event-stream', body: 'event: done\ndata: ' + JSON.stringify({ type: 'done', data: result }) + '\n\n',
+  }));
+  await openDesk(page);
+  await page.getByRole('button', { name: 'Masaya gönder', exact: true }).click();
+  await expect(page.locator('.report-draft')).toContainText('Taslak');
+  await expect(page.locator('.stamp')).toHaveCount(0);
 });
 
 test('mobile + no WebGL stays usable, honors reduced motion and shows stream errors', async ({ page }) => {

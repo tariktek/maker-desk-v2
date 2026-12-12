@@ -1,5 +1,5 @@
 import type { AgentNode, AgentProgress, LogLine, Phase, Result } from '../api/types';
-import { connections, validationStats } from '../api/types';
+import { canStamp, connections } from '../api/types';
 import type { Anchors } from './renderStill';
 import { boxOf, drawQuad } from './quad';
 import type { Box } from './quad';
@@ -97,7 +97,7 @@ export function createOverlay(canvas: HTMLCanvasElement) {
     pg.fillStyle = '#5a6474'; pg.font = '500 26px "JetBrains Mono", monospace'; pg.fillText(L.desk.paperHead, 44, 70);
     pg.fillStyle = '#1a1f27'; pg.font = '700 36px Inter, sans-serif'; pg.fillText(result.bom.project_summary.slice(0, 25), 44, 140);
     pg.font = '400 26px Inter, sans-serif'; pg.fillText(L.desk.paperCounts(result.bom.components.reduce((n, p) => n + p.quantity, 0), connections(result.wiring).length), 44, 186);
-    if (!validationStats(result.validation).errors.length) {
+    if (canStamp(result)) {
       pg.save(); pg.translate(470, 100); pg.rotate(-0.12); pg.strokeStyle = '#0e8a78'; pg.lineWidth = 4; pg.strokeRect(-90, -30, 180, 56);
       pg.fillStyle = '#0e8a78'; pg.font = '600 20px "JetBrains Mono", monospace'; pg.textAlign = 'center'; pg.fillText(L.desk.stamp, 0, 4); pg.restore();
     }

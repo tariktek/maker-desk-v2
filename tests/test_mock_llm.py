@@ -48,6 +48,15 @@ def test_stm32_boards_by_name():
     assert ids("STM32 Nucleo ile sıcaklık")[0] == "nucleo_f401re"
 
 
+def test_soil_temperature_is_distinct_from_moisture_and_air_temperature():
+    for text in ("Toprak sıcaklığını ölçmek istiyorum", "Record soil temperature"):
+        selected = ids(text)
+        assert "ds18b20_waterproof" in selected
+        assert not {"soil_moisture_cap", "bme280"} & set(selected)
+    assert {"ds18b20_waterproof", "soil_moisture_cap"} <= set(ids("Measure soil temperature and moisture"))
+    assert {"ds18b20_waterproof", "bme280"} <= set(ids("Record soil temperature and air temperature"))
+
+
 def test_black_pill_is_not_a_battery():
     assert "battery_18650" not in ids("Black Pill ile servo ve OLED ekran")
     assert "battery_18650" in ids("Pil ile çalışan servo")

@@ -89,7 +89,7 @@ def desk_events(events: Iterator[dict], resumed: bool = False) -> Iterator[dict]
         elif node.endswith("_checks"):
             yield _log("ok", "checked", step=step, node=node)
         elif node.endswith("_reviewer"):
-            yield _log("ok", "reviewed", step=step, node=node, major=event.get("major", 0), minor=event.get("minor", 0))
+            yield _log("warn" if event.get("major") else "ok", "reviewed", step=step, node=node, major=event.get("major", 0), minor=event.get("minor", 0))
         else:
             yield _log("info", "ready", step=step, node=node)
         for key in ("bom", "wiring"):

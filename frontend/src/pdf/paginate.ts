@@ -1,5 +1,5 @@
 import type { Result } from '../api/types';
-import { connections, deviceName, devicesOf, validationStats } from '../api/types';
+import { canStamp, connections, deviceName, devicesOf, validationStats } from '../api/types';
 import type { Dict } from '../i18n';
 import { wireColor } from '../scene/projectModel';
 import type { SchematicImage } from '../scene/schematic';
@@ -60,7 +60,8 @@ export function paginateReport(result: Result, description: string, date: string
     const item = el('div'); item.append(el('b', value), el('span', label)); status.append(item);
   }
   append(status);
-  if (!stats.errors.length) summaryPage.append(el('div', R.stamp, 'stamp'));
+  if (canStamp(result)) summaryPage.append(el('div', R.stamp, 'stamp'));
+  else textBlock(R.draft, 'report-draft');
   type Cell = string | HTMLElement;
   const table = (title: string, columns: string[], rows: Cell[][], className: string) => {
     let section!: HTMLElement, tbody!: HTMLTableSectionElement;
@@ -98,7 +99,9 @@ export function paginateReport(result: Result, description: string, date: string
   heading(R.warnings);
   // Validator messages are English by design; the code's title is shown in the UI language.
   const issue = (code: string, message: string) => `${code}${L.codes[code] ? ` (${L.codes[code]})` : ''}: ${message}`;
-  const reviewIssues = Object.values(result.reviews ?? {}).flatMap(review => review.issues.map(item => `${R.review(item.severity === 'major')}: ${item.message}`));
+  const reviewIssues = Object.values(result.reviews ?? {}).flatMap(review => review.issues
+    .filter(item => !stats.errors.some(e => e.code === 'REVIEW_UNRESOLVED' && e.message === item.message))
+    .map(item => `${R.review(item.severity === 'major')}: ${item.message}`));
   const notices = [...stats.errors.map(e => `${R.error} · ${issue(e.code, e.message)}`), ...stats.warnings.map(w => issue(w.code, w.message)), ...reviewIssues, ...result.wiring.safety_warnings, ...result.bom.missing_from_catalog.map(R.missing)];
   if (!notices.length) textBlock(R.noIssues, 'box');
   notices.forEach(notice => textBlock(notice, 'box'));

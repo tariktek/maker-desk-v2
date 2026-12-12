@@ -329,13 +329,23 @@ def _power_budget(ctx: _Ctx) -> list[ValidationIssue]:
 
 def _battery_runtime(ctx: _Ctx) -> list[ValidationIssue]:
     batteries = [p for p in ctx.others if p.comp.capacity_mah]
+    target = ctx.constraints.runtime_minutes
+    total = _total_typ_ma(ctx)
+    if target and (not batteries or total <= 0 or sum(p.bc.quantity for p in batteries) > 1):
+        return [_issue("error", "RUNTIME_UNVERIFIED",
+                       f"Cannot check the {target:g} min target. Specify one active pack with known capacity and "
+                       "a load estimate. Spare packs do not extend one continuous run.")]
     if not batteries:
         return []
     capacity = sum(p.comp.capacity_mah * p.bc.quantity for p in batteries)
-    total = _total_typ_ma(ctx)
     if total <= 0:
         return []
     hours = capacity * 0.8 / total  # ~80% usable capacity
+    if target and hours * 60 < target:
+        return [_issue("error", "RUNTIME_SHORTFALL",
+                       f"Rough battery estimate {hours * 60:.1f} min is below the requested {target:g} min "
+                       "(80% usable capacity, typical current, no sleep). Check the load and power plan.",
+                       [p.bc.instance_id for p in batteries])]
     when = f"~{hours * 60:.0f} min" if hours < 1 else f"~{hours:.0f} h" if hours < 48 else f"~{hours / 24:.1f} days"
     return [_issue("info", "BATTERY_RUNTIME",
                    f"Rough runtime {when} ({capacity:.0f} mAh at ~{total:.0f} mA average, no sleep modes)."

@@ -73,6 +73,12 @@ export function deviceResult(result: Result, device: Device): Result {
     layout_hub: components.find(part => part.category === 'board')?.instance_id ?? result.layout_hub,
   };
 }
+/** Older saved plans kept major review findings outside validation. */
+export function canStamp(result: Result) {
+  return !!result.validation.bom && !!result.validation.wiring && result.bom.components.length > 0
+    && !validationStats(result.validation).errors.length
+    && !Object.values(result.reviews ?? {}).some(r => r.verdict === 'revise' && r.issues.some(i => i.severity === 'major'));
+}
 export function validationStats(validation?: Validation | null) {
   const reports = Object.values(validation ?? {});
   const errors = reports.flatMap(v => v.errors);

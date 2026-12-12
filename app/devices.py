@@ -58,6 +58,13 @@ def cross_device_wires(bom: Bom, wiring: Wiring) -> list[ValidationIssue]:
     return issues
 
 
+def firmware_device(bom: Bom, key: str) -> str | None:
+    """Allocator keys use [name], model keys use DEVICE_ID_. Prefer the longest matching id."""
+    ids = [d.id for d in bom.devices if key.startswith(f"[{d.name or d.id}] ")
+           or key.upper().startswith(d.id.upper() + "_")]
+    return max(ids, key=len, default=None)
+
+
 def split_wiring(bom: Bom, wiring: Wiring, device: str) -> Wiring:
     """The wires of one device (wires between devices are left out: `cross_device_wires` reports them)."""
     owner = device_of(bom)
@@ -67,6 +74,8 @@ def split_wiring(bom: Bom, wiring: Wiring, device: str) -> Wiring:
         return _edge_device(owner, ends) == device
 
     return wiring.model_copy(update={
+        "firmware_pin_map": {k: v for k, v in wiring.firmware_pin_map.items()
+                             if firmware_device(bom, k) == device},
         "connections": [c for c in wiring.connections if mine(c)],
         "power_connections": [c for c in wiring.power_connections if mine(c)],
     })

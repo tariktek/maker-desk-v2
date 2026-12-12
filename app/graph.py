@@ -89,6 +89,7 @@ class PlanState(TypedDict, total=False):
     research_feedback: str
     research_round: int
     research_meta: dict
+    bom_reopened: bool            # at most one return from wiring to the parts designer
     bom_ok: bool                  # the last BOM passed the validators (reviewer gate)
     bom_review: dict              # Review
     bom_review_round: int
@@ -344,7 +345,7 @@ def _wiring_conversation(state: PlanState, deps: Deps) -> tuple[str, str]:
     bom_json = _compact_bom(bom)
     context = deps.catalog.wiring_context(_board_ids(bom, deps.catalog), [c.id for c in bom.components])
     return prompts.wiring_system(), prompts.wiring_user(bom_json, context, _form(state), state.get("description", ""),
-                                                        _topology_json(state))
+                                                        _topology_json(state), _spec(state))
 
 
 SPEC_STEP = Step(
@@ -554,7 +555,7 @@ def _wiring_review_conversation(state: PlanState, deps: Deps) -> tuple[str, str]
     warnings = validate_wiring(bom, wiring, deps.catalog, _constraints(state)).warnings
     return (prompts.wiring_review_system(),
             prompts.wiring_review_user(_compact_bom(bom), json.dumps(wiring.model_dump(mode="json", by_alias=True),
-                                                                     ensure_ascii=False), warnings))
+                                                                     ensure_ascii=False), warnings, _spec(state)))
 
 
 def _fast(state: PlanState) -> bool:
@@ -603,9 +604,19 @@ def reviewer(stage: str, deps: Deps) -> Callable[[PlanState], dict]:
             review = Review(skipped="unusable")
         if stage == "wiring":
             review.coverage = []
+        else:
+            review = review.check_coverage(_bom(state))
         out = {f"{stage}_review_meta": meta.model_dump(), f"{stage}_feedback": ""}
         if review.wants_changes and rnd < deps.max_review_rounds:
             review.rounds = rnd + 1
+            # Only a generated BOM can be revised here. A user's edits or a wiring-only request stay locked.
+            if (stage == "wiring" and not state.get("bom_reopened") and state.get("bom_messages")
+                    and not state.get("bom_edited") and deps.bom_llm is not None
+                    and any(i.fix_in == "bom" and i.severity == "major" for i in review.issues)):
+                out.update(bom_reopened=True, bom_feedback=prompts.review_message(review.issues, "submit_bom"),
+                           bom_round=0, wiring=None, wiring_messages=[], wiring_reply={}, wiring_round=0,
+                           wiring_review_round=rnd + 1, wiring_ok=False, wiring_review={})
+                return out
             out.update({f"{stage}_feedback": prompts.review_message(review.issues, tool),
                         f"{stage}_review_round": rnd + 1})
         else:
@@ -682,7 +693,13 @@ def bom_approval(state: PlanState) -> dict:
     edited = answer.get("bom") if isinstance(answer, dict) else None
     if edited is None:
         return {"bom_edited": False}
-    return {"bom": Bom.model_validate(edited).model_dump(mode="json", by_alias=True), "bom_edited": True}
+    bom = Bom.model_validate(edited)
+    # The browser receives enriched names and source metadata. Compare design fields only.
+    exclude = {"components": {"__all__": {"name", "category", "learned", "verified", "source_url"}}}
+    if bom.model_dump(exclude=exclude) == _bom(state).model_dump(exclude=exclude):
+        return {"bom_edited": False}
+    return {"bom": bom.model_dump(mode="json", by_alias=True), "bom_edited": True,
+            "bom_review": Review(skipped="edited").model_dump()}
 
 
 def topology_search(deps: Deps) -> Callable[[PlanState], dict]:
@@ -727,14 +744,43 @@ def research_search(deps: Deps) -> Callable[[PlanState], dict]:
     return node
 
 
+def apply_answers(spec: ProductSpec) -> ProductSpec:
+    """Apply explicit, unambiguous choices. Preserve longer answers verbatim for the designers."""
+    links = {"wi-fi": "wifi", "wifi": "wifi", "bluetooth": "ble", "ble": "ble", "bluetooth le": "ble",
+             "lora": "lora", "lte": "lte"}
+    power = {"usb": "usb", "pil": "battery", "batarya": "battery", "battery": "battery",
+             "adaptör": "adapter", "adapter": "adapter"}
+    spec = spec.model_copy(deep=True)
+    for item in spec.answers:
+        answer = item.answer.casefold().strip(" \t.!").replace("\u0307", "")
+        question = item.question.casefold()
+        no_wifi = re.search(r"\b(?:wi-?fi (?:yok|olmasın|istemiyorum)|(?:no|without) wi-?fi)\b", answer)
+        if no_wifi:
+            spec.link = [link for link in spec.link if link != "wifi"]
+            answer = (answer[:no_wifi.start()] + answer[no_wifi.end():]).strip(" ,.")
+        choice = re.fullmatch(r"(?:use |sadece )?([a-z -]+?)(?: kullan| olsun| only)?", answer)
+        if choice and choice[1] in links:
+            spec.link = [link for link in spec.link if link.startswith("usb_")] + [links[choice[1]]]
+        elif answer in power and re.search(r"power|battery|supply|besle|enerji|güç|pil|batarya", question):
+            spec.power = power[answer]
+        if re.search(r"runtime|battery life|flight time|how long .*run|uçuş|çalışma süresi|pil ömrü|ne kadar (?:uç|çalış|dayan)", question):
+            durations = re.findall(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(dk|dakika|min(?:utes?)?|saat|h(?:ours?)?)\b", answer)
+            if len(durations) == 1 and not re.search(r"her |every |değil|instead|\d\s*[-–]\s*\d+\s*(?:dk|dakika|min|saat|h)", answer):
+                value, unit = durations[0]
+                minutes = float(value.replace(",", ".")) * (60 if unit.startswith(("saat", "h")) else 1)
+                if 0 < minutes < float("inf"):
+                    spec.runtime_minutes = minutes
+    return spec
+
+
 def spec_approval(state: PlanState) -> dict:
     """Pause until the user approves the spec. The resume value is {"spec": dict | None}; None keeps it.
     Everything before `interrupt()` runs again on resume, so nothing else happens here."""
     answer = interrupt({"stage": "spec", "spec": state.get("spec")}) or {}
     edited = answer.get("spec") if isinstance(answer, dict) else None
     spec = edited if edited is not None else state.get("spec")
-    # Always an update, so the progress stream shows the approval.
-    return {"spec": ProductSpec.model_validate(spec or {}).model_dump(mode="json"), "spec_edited": edited is not None}
+    resolved = apply_answers(ProductSpec.model_validate(spec or {}))
+    return {"spec": resolved.model_dump(mode="json"), "spec_edited": edited is not None}
 
 
 def _again(step: Step, nxt: str | Callable[[PlanState], str]) -> Callable[[PlanState], str]:
@@ -778,5 +824,7 @@ def build_graph(deps: Deps, checkpointer: Any = None):
                             ["bom_designer", "bom_approval", "wiring_designer"])
     g.add_edge("bom_approval", "wiring_designer")
     g.add_conditional_edges("wiring_checks", _again(WIRING_STEP, "wiring_reviewer"), ["wiring_designer", "wiring_reviewer"])
-    g.add_conditional_edges("wiring_reviewer", _again(WIRING_STEP, END), ["wiring_designer", END])
+    g.add_conditional_edges("wiring_reviewer",
+                            _again(WIRING_STEP, lambda s: "bom_designer" if s.get("bom_feedback") else END),
+                            ["wiring_designer", "bom_designer", END])
     return g.compile(checkpointer=checkpointer)

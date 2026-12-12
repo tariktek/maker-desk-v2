@@ -277,6 +277,7 @@ class ProductSpec(BaseModel):
     outputs: list[str] = Field(default_factory=list, description="What it drives, shows or sends.")
     link: list[Link] = Field(default_factory=list, description="How it talks to other devices; [] = standalone.")
     power: PowerSource = "usb"
+    runtime_minutes: float = Field(0, ge=0, allow_inf_nan=False, description="Requested uninterrupted battery runtime, 0 if unspecified.")
     architecture: Architecture = Field("mcu", description="Chosen by the spec writer from the topology candidates.")
     topology: str = Field("", description="mcu_less: the id of the chosen topology record (catalog/topologies.json).")
     architecture_why: str = ""
@@ -308,6 +309,7 @@ class Research(BaseModel):
 
 class ReviewIssue(BaseModel):
     severity: Literal["major", "minor"]
+    fix_in: Literal["bom", "wiring"] = "wiring"
     message: str
     instance_ids: list[str] = []
 
@@ -328,6 +330,22 @@ class Review(BaseModel):
     skipped: str = Field("", description="Why no review ran: offline, allocator, checks_failed, unusable, "
                          "nothing_to_wire.")
 
+    def check_coverage(self, bom: Bom) -> Review:
+        """A covered feature must name one or more real parts."""
+        if not self.coverage:
+            return self
+        known = {c.instance_id for c in bom.components}
+        result = self.model_copy(deep=True)
+        for item in result.coverage:
+            unknown = sorted(set(item.instance_ids) - known)
+            if item.status == "covered" and (unknown or not item.instance_ids):
+                item.status = "missing"
+                result.verdict = "revise"
+                result.issues.append(ReviewIssue(
+                    severity="major", fix_in="bom",
+                    message=f"{item.feature}: missing BOM references ({', '.join(unknown) or 'none supplied'})."))
+        return result
+
     @property
     def wants_changes(self) -> bool:
         """Only a `revise` verdict with at least one major issue sends the step back."""
@@ -339,6 +357,8 @@ def spec_constraints(constraints: Constraints, spec: ProductSpec | None) -> Cons
     if spec is None:
         return constraints
     out = constraints.model_copy()
+    if out.runtime_minutes is None and spec.runtime_minutes:
+        out.runtime_minutes = spec.runtime_minutes
     if out.battery_powered is None:
         out.battery_powered = spec.power in ("battery", "battery_solar")
     wireless = [x for x in spec.link if x in WIRELESS_LINKS]
@@ -484,6 +504,7 @@ class Meta(BaseModel):
 
 
 class Constraints(BaseModel):
+    runtime_minutes: float | None = Field(None, gt=0, allow_inf_nan=False)
     wireless: Literal["none", "wifi", "ble", "lora", "lte"] | None = None
     battery_powered: bool | None = None
     budget: PriceTier | None = None

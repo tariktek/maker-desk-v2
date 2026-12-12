@@ -53,6 +53,10 @@ def check_case(case: dict, resp: RecommendResponse, catalog: Catalog) -> list[st
     """Return the failed checks of one scenario (empty list = pass)."""
     c = case.get("checks", {})
     failed: list[str] = []
+    for stage, review in resp.reviews.items():
+        # Also applies when reusing a snapshot made before reviews fed into validation.
+        if review.check_coverage(resp.bom).wants_changes:
+            failed.append(f"{stage}_review: unresolved major issue")
     comps = resp.bom.components
     ids = {x.id for x in comps}
     main = main_board(resp.bom, catalog)  # with a companion computer, the main board is the flight controller

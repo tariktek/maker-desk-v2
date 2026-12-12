@@ -1139,6 +1139,27 @@ RULES = [
 ]
 
 
+def _firmware_pins(ctx: _Ctx) -> None:
+    """Check literal pin references. Autopilot configuration expressions are not physical pin names."""
+    for key, value in ctx.wiring.firmware_pin_map.items():
+        pin = value.strip()
+        if any(po.layout.type == "connectors" for po in ctx.boards.values()) and re.match(r"^SERIAL\d+\b", pin):
+            continue
+        if key == "COMPANION_UART" and "/" in pin:
+            refs = pin.split(" ", 1)[0].split("/")
+        else:
+            refs = [pin]
+        for ref in refs:
+            candidates = [(iid, ref) for iid, po in ctx.boards.items() if po.pin(ref)]
+            if not candidates:
+                ctx.issues.append(_issue("error", "FIRMWARE_UNKNOWN_PIN",
+                                         f"{key} refers to '{ref}', absent from the board pinouts. "
+                                         "Use the exact pin name from the connection table."))
+            elif not ctx.connected.intersection(candidates):
+                ctx.issues.append(_issue("error", "FIRMWARE_UNWIRED_PIN",
+                                         f"{key} refers to '{ref}' but no wire reaches it.", candidates))
+
+
 def validate_wiring(bom: Bom, wiring: Wiring, catalog: Catalog | None = None,
                     constraints: Constraints | None = None) -> ValidationResult:
     """All rules run with or without a board: the board rules find no board pins in a plain circuit,
@@ -1147,6 +1168,10 @@ def validate_wiring(bom: Bom, wiring: Wiring, catalog: Catalog | None = None,
     catalog = catalog or get_catalog()
     if devices.is_multi(bom):
         issues = devices.cross_device_wires(bom, wiring)
+        for key in wiring.firmware_pin_map:
+            if devices.firmware_device(bom, key) is None:
+                issues.append(_issue("error", "FIRMWARE_UNKNOWN_DEVICE",
+                                     f"{key} must begin with a device id and underscore."))
         names = devices.device_names(bom)
         for d in bom.devices:
             sub = devices.split_bom(bom, d.id)
@@ -1158,7 +1183,14 @@ def validate_wiring(bom: Bom, wiring: Wiring, catalog: Catalog | None = None,
 
 def _wiring_issues(bom: Bom, wiring: Wiring, catalog: Catalog, constraints: Constraints | None) -> list[ValidationIssue]:
     ctx = _Ctx(bom, wiring, catalog, constraints)
-    if ctx.board_iid or wiring.connections or wiring.power_connections:
+    _firmware_pins(ctx)
+    if not ctx.board_iid and not wiring.connections and not wiring.power_connections:
+        parts = [iid for iid, part in ctx.parts.items() if part.pins]
+        if parts:
+            ctx.issues.append(_issue("error", "EMPTY_WIRING",
+                                     "The parts have pins but the circuit has no connections. Supply the complete "
+                                     "signal and power wiring.", instance_ids=parts))
+    else:
         for rule in RULES:
             rule(ctx)
     return ctx.issues

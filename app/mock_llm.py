@@ -58,6 +58,8 @@ def _has(text: str, words: tuple[str, ...]) -> bool:
 RULES: list[tuple[tuple[str, ...], list[tuple[str, str]], str, str]] = [
     (("soil", "toprak", "plant", "bitki", "greenhouse", "sera", "irrigat", "sulama", "sulasin"),
      [("soil_moisture_cap", "adc")], "Measures soil moisture", "Toprak nemini ölçer"),
+    (("soil temp", "ground temp", "toprak sicakli", "topragin sicakli"),
+     [("ds18b20_waterproof", "onewire")], "Measures soil temperature", "Toprak sıcaklığını ölçer"),
     (("water temp", "su sicakli", "aquarium", "akvaryum", "liquid", "sivi", "pool", "havuz", "waterproof"),
      [("ds18b20_waterproof", "onewire")], "Measures water temperature", "Su sıcaklığını ölçer"),
     (("weather", "hava durumu", "meteoroloji", "pressure", "basinc", "temperature", "sicaklik", "humidity", "nem",
@@ -245,10 +247,14 @@ def mock_bom(description: str, constraints: Constraints | None = None, catalog: 
                 if pid not in REPEATED_PARTS and any(p[0] == pid for p in picked):
                     continue
                 picked.append((pid, iface, role_en if lang == "en" else role_tr))
+    # A buried temperature probe alone does not imply a soil moisture sensor.
+    if _has(t, ("soil temp", "ground temp", "toprak sicakli", "topragin sicakli")) and not _has(
+            t, ("moisture", "nem", "irrigat", "watering", "sulama", "sulasin")):
+        picked = [p for p in picked if p[0] != "soil_moisture_cap"]
     # Temperature words also match "water temperature": keep one sensor for one need.
     ids = [p[0] for p in picked]
     if "ds18b20_waterproof" in ids and "bme280" in ids and not _has(t, ("humidity", "nem", "weather", "hava",
-                                                                       "pressure", "basinc")):
+                                                                       "air temp", "pressure", "basinc")):
         picked = [p for p in picked if p[0] != "bme280"]
     # "toprak nemi" (soil moisture) is not air humidity.
     if "soil_moisture_cap" in ids and "bme280" in ids and not _has(
